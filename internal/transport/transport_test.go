@@ -829,6 +829,42 @@ func (s) TestServerOperateHeadersTruncatedStreamIDMonotonicity(t *testing.T) {
 	}
 }
 
+// Tests that receiving a PING ACK matching goAwayPing.data concurrently with
+// Drain does not race on drainEvent.
+func (s) TestServerDrainAndPingAckNoRace(t *testing.T) {
+	serverTransport := &http2Server{
+		controlBuf: newControlBuffer(make(<-chan struct{}), serverSide),
+	}
+	ack := &http2.PingFrame{
+		FrameHeader: http2.FrameHeader{
+			Type:  http2.FramePing,
+			Flags: http2.FlagPingAck,
+		},
+		Data: goAwayPing.data,
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 1000 {
+			serverTransport.handlePing(ack)
+		}
+	}()
+	serverTransport.Drain("test_drain")
+	<-done
+
+	serverTransport.mu.Lock()
+	de := serverTransport.drainEvent
+	serverTransport.mu.Unlock()
+	if de == nil {
+		t.Fatal("drainEvent is nil after Drain()")
+	}
+	// Ensure a subsequent goAwayPing ACK fires drainEvent.
+	serverTransport.handlePing(ack)
+	if !de.HasFired() {
+		t.Fatal("drainEvent did not fire after receiving goAwayPing ACK")
+	}
+}
+
 func (s) TestClientSendAndReceive(t *testing.T) {
 	server, ct, cancel := setUp(t, 0, normal)
 	defer cancel()

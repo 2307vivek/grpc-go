@@ -892,9 +892,14 @@ const (
 
 func (t *http2Server) handlePing(f *http2.PingFrame) {
 	if f.IsAck() {
-		if f.Data == goAwayPing.data && t.drainEvent != nil {
-			t.drainEvent.Fire()
-			return
+		if f.Data == goAwayPing.data {
+			t.mu.Lock()
+			drainEvent := t.drainEvent
+			t.mu.Unlock()
+			if drainEvent != nil {
+				drainEvent.Fire()
+				return
+			}
 		}
 		// Maybe it's a BDP ping.
 		if t.bdpEst != nil {
@@ -1440,6 +1445,7 @@ func (t *http2Server) outgoingGoAwayHandler(g *goAway) (bool, error) {
 		}
 		return true, nil
 	}
+	drainEvent := t.drainEvent
 	t.mu.Unlock()
 	t.maxStreamMu.Unlock()
 	// For a graceful close, send out a GoAway with stream ID of MaxUInt32,
@@ -1458,7 +1464,7 @@ func (t *http2Server) outgoingGoAwayHandler(g *goAway) (bool, error) {
 		timer := time.NewTimer(5 * time.Second)
 		defer timer.Stop()
 		select {
-		case <-t.drainEvent.Done():
+		case <-drainEvent.Done():
 		case <-timer.C:
 		case <-t.done:
 			return
